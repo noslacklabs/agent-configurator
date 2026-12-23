@@ -11,8 +11,6 @@ LLM Configurator :8001  <--  Langflow :7860 + CoworkAI blocks  <--  Agent Evalua
                          Hand-off service and page :8003  -----------------+
 ```
 
-Status and open items: `progress.md` in the parent workspace. Design and decisions: `docs/agent-configurator/analysis.md`.
-
 ## Start
 
 Needs Windows, Python 3.12, Node (for the page) and, ideally, `uv`.
