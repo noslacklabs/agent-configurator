@@ -88,6 +88,8 @@ class Builder:
             "llm": find(registry, "coworkai", "ConfiguredLLMComponent"),
             "agent": find(registry, "coworkai", "CoworkAIAgentComponent"),
             "orchestrator": find(registry, "coworkai", "OrchestratorAgentComponent"),
+            "knowledge": find(registry, "coworkai", "KnowledgeSearchComponent"),
+            "embeddings": find(registry, "coworkai", "ConfiguredEmbeddingsComponent"),
         }
 
     def add(self, kind: str, **fields) -> str:
@@ -102,6 +104,9 @@ class Builder:
     def finish(self) -> dict:
         sync_dropdown_selected_outputs(self.flow)
         layout_flow(self.flow)
+        # Langflow stacks blocks 350px apart, but an Agent block is about 590px tall and would overlap the next.
+        for node in self.flow["data"]["nodes"]:
+            node["position"]["y"] *= 2
         return self.flow
 
 
@@ -142,9 +147,43 @@ def supervisor_team(registry: dict[str, dict]) -> dict:
     return b.finish()
 
 
+def rag_support(registry: dict[str, dict]) -> dict:
+    b = Builder(
+        registry,
+        "RAG support agent",
+        "A support agent that searches a short example knowledge base. Pick an LLM Config and an embedding config before chatting.",
+    )
+    chat_input = b.add("chat_input")
+    llm = b.add("llm")
+    embeddings = b.add("embeddings")
+    knowledge = b.add(
+        "knowledge",
+        documents=(
+            "Returns are accepted within 30 days of delivery. Keep your receipt and contact support to request a return label. "
+            "Refunds are issued to the original payment method after the returned item is inspected."
+        ),
+        tool_name="support_knowledge",
+        tool_description="Search the support return and refund policy.",
+    )
+    agent = b.add(
+        "agent",
+        agent_name="Support Assistant",
+        agent_role="Answer customer questions using the support knowledge search tool.",
+        system_prompt=QA_INSTRUCTIONS + " Search the support knowledge base before answering policy questions.",
+    )
+    chat_output = b.add("chat_output")
+    b.connect(llm, "model_output", agent, "model")
+    b.connect(embeddings, "embeddings", knowledge, "embedding_model")
+    b.connect(knowledge, "tool", agent, "tools")
+    b.connect(chat_input, "message", agent, "input_value")
+    b.connect(agent, "response", chat_output, "input_value")
+    return b.finish()
+
+
 TEMPLATES = {
     "single-qa-agent.json": single_agent,
     "supervisor-three-specialists.json": supervisor_team,
+    "rag-support-agent.json": rag_support,
 }
 
 

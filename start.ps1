@@ -126,6 +126,8 @@ try {
         Write-Step "Starting Langflow (the first start runs database migrations and takes a few minutes)..."
         $env:LANGFLOW_AUTO_LOGIN = "true"
         $env:LANGFLOW_CONFIG_DIR = Join-Path $root ".langflow"
+        # Without this Langflow keeps its database (flows, API keys) inside .venv, where a reinstall would lose it.
+        $env:LANGFLOW_SAVE_DB_IN_CONFIG_DIR = "true"
         $env:LANGFLOW_COMPONENTS_PATH = Join-Path $root "components"
         $env:LANGFLOW_DO_NOT_TRACK = "true"
         $env:DO_NOT_TRACK = "true"

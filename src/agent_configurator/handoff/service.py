@@ -13,12 +13,15 @@ from typing import Any
 
 import httpx
 
+from agent_configurator.trace import slugify
+
 # A block's type in saved flow JSON is its registry key. On the canvas that is
 # "ext:coworkai:CoworkAIAgentComponent@extra"; in flows built in code it is the block's
 # short name ("CoworkAIAgent"). Both are matched by these markers.
 AGENT_MARKERS = ("CoworkAIAgent",)
 ORCHESTRATOR_MARKERS = ("CoworkAIOrchestrator", "OrchestratorAgentComponent")
 LLM_MARKERS = ("ConfiguredLLM", "ConfiguredEmbeddings")
+KNOWLEDGE_MARKERS = ("KnowledgeSearch", "KnowledgeSearchComponent")
 EVALUATOR_NAME_LIMIT = 100
 
 
@@ -109,6 +112,11 @@ def describe_flow(flow: dict[str, Any]) -> dict[str, Any]:
         for node in nodes
         if _is(node, LLM_MARKERS) and _field(node, "llm_name")
     })
+    retrieval_tools = sorted({
+        slugify(str(_field(node, "tool_name") or ""), fallback="knowledge_search")
+        for node in nodes
+        if _is(node, KNOWLEDGE_MARKERS)
+    })
     problems = []
     if not any(_is(node, ("ChatInput",)) for node in nodes):
         problems.append("no Chat Input block")
@@ -125,8 +133,9 @@ def describe_flow(flow: dict[str, Any]) -> dict[str, Any]:
         "agents": agents,
         "orchestrator": orchestrator,
         "llm_configs": llm_names,
+        "retrieval_tools": retrieval_tools,
         "uses_coworkai_blocks": any(
-            _is(node, AGENT_MARKERS + ORCHESTRATOR_MARKERS + LLM_MARKERS) for node in nodes
+            _is(node, AGENT_MARKERS + ORCHESTRATOR_MARKERS + LLM_MARKERS + KNOWLEDGE_MARKERS) for node in nodes
         ),
         "problems": problems,
     }
@@ -267,6 +276,8 @@ class HandoffService:
             "source": "agent-configurator",
             "flow_name": flow["name"],
         }
+        if flow.get("retrieval_tools"):
+            config["retrieval_tools"] = flow["retrieval_tools"]
         if solo_agent:
             # Tool metrics for one agent should see that agent's tools, not "called agent X".
             config.update({

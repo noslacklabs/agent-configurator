@@ -4,15 +4,15 @@
   "data": {
     "nodes": [
       {
-        "id": "ChatInput-0ydYA",
+        "id": "ChatInput-bM885",
         "type": "genericNode",
         "position": {
           "x": 0,
-          "y": -175.0
+          "y": -350.0
         },
         "selected": false,
         "data": {
-          "id": "ChatInput-0ydYA",
+          "id": "ChatInput-bM885",
           "type": "ChatInput",
           "node": {
             "base_classes": [
@@ -305,15 +305,15 @@
         }
       },
       {
-        "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+        "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
         "type": "genericNode",
         "position": {
           "x": 0,
-          "y": 175.0
+          "y": 350.0
         },
         "selected": false,
         "data": {
-          "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+          "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
           "type": "ext:coworkai:ConfiguredLLMComponent@extra",
           "node": {
             "template": {
@@ -479,7 +479,7 @@
         }
       },
       {
-        "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+        "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
         "type": "genericNode",
         "position": {
           "x": 960,
@@ -487,7 +487,7 @@
         },
         "selected": false,
         "data": {
-          "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+          "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
           "type": "ext:coworkai:OrchestratorAgentComponent@extra",
           "node": {
             "template": {
@@ -567,7 +567,7 @@
                 "list": false,
                 "show": true,
                 "multiline": true,
-                "value": "import asyncio\nimport uuid\n\nfrom agent_configurator.chat_model import ConfiguredChatModel\nfrom agent_configurator.trace import as_report, slugify, unwrap_tool_output\nfrom langchain.agents import create_agent\nfrom langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import DropdownInput, HandleInput, IntInput, MessageTextInput, MultilineInput, Output, StrInput\nfrom lfx.schema.content_types import ToolContent\nfrom lfx.schema.message import Message\nfrom lfx.utils.constants import MESSAGE_SENDER_AI\n\nSUPERVISOR = \"Supervisor\"\nSEQUENTIAL = \"Sequential\"\nROUTER = \"Router\"\nPARALLEL = \"Parallel + aggregate\"\n\nDEFAULT_SUPERVISOR_PROMPT = (\n    \"You coordinate a team of agents. Each agent is available to you as a tool. Decide which agent should \"\n    \"handle each part of the request, give it everything it needs in one message, and call agents again \"\n    \"if their answers are incomplete. When the work is done, give the user the final answer yourself.\"\n)\nDEFAULT_AGGREGATE_PROMPT = (\n    \"Several agents answered the same request independently. Combine their answers into one answer for \"\n    \"the user. Keep what is correct and useful, resolve contradictions, and do not mention the agents.\"\n)\n\n\nclass OrchestratorAgentComponent(Component):\n    display_name = \"Orchestrator Agent\"\n    description = (\n        \"Runs several agents together. Connect the Agent output of each agent, pick a pattern, and \"\n        \"every agent call shows as a step with the agent's name, its input and its output.\"\n    )\n    icon = \"network\"\n    name = \"CoworkAIOrchestrator\"\n\n    inputs = [\n        StrInput(\n            name=\"agent_name\",\n            display_name=\"Orchestrator Name\",\n            info=\"Sent to the usage log for the orchestrator's own LLM calls.\",\n            value=\"Orchestrator\",\n        ),\n        HandleInput(\n            name=\"model\",\n            display_name=\"Configured LLM\",\n            info=\"Connect a Configured LLM block. Sequential does not call it.\",\n            input_types=[\"LanguageModel\"],\n        ),\n        HandleInput(\n            name=\"agents\",\n            display_name=\"Agents\",\n            info=\"Connect the Agent output of one or more Agent blocks. For Sequential, connection order is run order.\",\n            input_types=[\"Tool\"],\n            is_list=True,\n            required=True,\n        ),\n        DropdownInput(\n            name=\"pattern\",\n            display_name=\"Pattern\",\n            info=(\n                \"Supervisor: the orchestrator's LLM decides which agents to call, possibly several times. \"\n                \"Sequential: agents run in order, each receiving the previous answer. \"\n                \"Router: one LLM call picks exactly one agent. \"\n                \"Parallel + aggregate: all agents run at once, then one LLM call merges the answers.\"\n            ),\n            options=[SUPERVISOR, SEQUENTIAL, ROUTER, PARALLEL],\n            value=SUPERVISOR,\n        ),\n        MessageTextInput(\n            name=\"input_value\",\n            display_name=\"Input\",\n            info=\"The request to handle.\",\n        ),\n        MultilineInput(\n            name=\"system_prompt\",\n            display_name=\"Orchestrator Instructions\",\n            info=\"Optional. Replaces the default instructions for Supervisor and for the Parallel merge step.\",\n            value=\"\",\n        ),\n        IntInput(\n            name=\"max_iterations\",\n            display_name=\"Max Iterations\",\n            info=\"Supervisor only: the most LLM calls the orchestrator may make in one run.\",\n            value=10,\n            advanced=True,\n        ),\n        StrInput(\n            name=\"solo_agent\",\n            display_name=\"Solo Agent\",\n            info=(\n                \"Leave empty. When set to an agent's name, the pattern is skipped and the input goes straight \"\n                \"to that one agent. The evaluator sets this per run to score a single agent inside the flow.\"\n            ),\n            value=\"\",\n            advanced=True,\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"Response\", name=\"response\", method=\"orchestrate\"),\n    ]\n\n    # -- helpers ----------------------------------------------------------\n\n    def _label(self) -> str:\n        return (self.agent_name or \"\").strip() or \"Orchestrator\"\n\n    def _llm(self) -> ConfiguredChatModel:\n        model = self.model\n        if not isinstance(model, ConfiguredChatModel):\n            msg = f\"{self._label()}: connect a Configured LLM block. The {self.pattern} pattern needs it.\"\n            raise ValueError(msg)  # noqa: TRY004\n        return model.with_agent_id(self._label())\n\n    def _agent_tools(self) -> list:\n        connected = self.agents\n        if connected is None:\n            connected = []\n        if not isinstance(connected, list):\n            connected = [connected]\n        tools = []\n        for item in connected:\n            tools.extend(item if isinstance(item, list) else [item])\n        tools = [tool for tool in tools if tool is not None]\n        if not tools:\n            msg = f\"{self._label()}: connect at least one agent to the Agents port.\"\n            raise ValueError(msg)\n        # Langflow renames clashing tools by appending the block id, so compare the names people gave.\n        names = [self._display(tool).lower() for tool in tools]\n        duplicates = sorted({name for name in names if names.count(name) > 1})\n        if duplicates:\n            msg = f\"{self._label()}: agent names must be unique. Repeated: {', '.join(duplicates)}\"\n            raise ValueError(msg)\n        return tools\n\n    @staticmethod\n    def _display(tool) -> str:\n        return (tool.metadata or {}).get(\"coworkai_agent\") or tool.name\n\n    @staticmethod\n    def _report(tool, task: str, raw) -> dict:\n        \"\"\"Normalise whatever a connected tool returned into an agent report.\"\"\"\n        value = unwrap_tool_output(raw)\n        report = as_report(value)\n        if report:\n            return report\n        label = (tool.metadata or {}).get(\"coworkai_agent\") or tool.name\n        return {\"coworkai_agent\": label, \"input\": task, \"output\": value if isinstance(value, str) else str(value),\n                \"tools_called\": []}\n\n    async def _call(self, tool, task: str) -> dict:\n        result = await tool.ainvoke(\n            {\"type\": \"tool_call\", \"name\": tool.name, \"args\": {\"input_value\": task}, \"id\": f\"call_{uuid.uuid4().hex[:12]}\"}\n        )\n        if isinstance(result, ToolMessage) and result.status == \"error\":\n            msg = f\"Agent '{self._display(tool)}' failed: {result.content}\"\n            raise RuntimeError(msg)\n        return self._report(tool, task, result)\n\n    @staticmethod\n    def _step(tool_name: str, report: dict) -> ToolContent:\n        return ToolContent(\n            name=tool_name,\n            tool_input={\"input_value\": report.get(\"input\", \"\")},\n            output=report,\n            header={\"title\": f\"Agent **{report.get('coworkai_agent', tool_name)}**\", \"icon\": \"Bot\"},\n        )\n\n    # -- patterns ---------------------------------------------------------\n\n    async def _run_solo(self, tools: list, task: str):\n        wanted = (self.solo_agent or \"\").strip()\n        by_name = {}\n        for tool in tools:\n            by_name[tool.name.lower()] = tool\n            by_name[self._display(tool).lower()] = tool\n            by_name[slugify(self._display(tool)).lower()] = tool\n        tool = by_name.get(wanted.lower()) or by_name.get(slugify(wanted).lower())\n        if tool is None:\n            available = \", \".join(self._display(item) for item in tools)\n            msg = f\"{self._label()}: solo agent '{wanted}' is not connected. Connected agents: {available}\"\n            raise ValueError(msg)\n        # \"solo\" lets the evaluator confirm the switch really took effect. If the tweak that sets\n        # solo_agent stops matching this block, the flow would otherwise run its normal pattern\n        # and be scored under one agent's name.\n        report = {**(await self._call(tool, task)), \"solo\": True}\n        return report[\"output\"], [self._step(tool.name, report)]\n\n    async def _run_sequential(self, tools: list, task: str):\n        steps = []\n        current = task\n        for tool in tools:\n            report = await self._call(tool, current)\n            steps.append(self._step(tool.name, report))\n            current = report[\"output\"]\n        return current, steps\n\n    async def _run_router(self, tools: list, task: str):\n        names = [tool.name for tool in tools]\n        listing = \"\\n\".join(f\"- {tool.name}: {tool.description}\" for tool in tools)\n        system = (\n            \"You route a request to the one agent best suited to handle it.\\n\"\n            f\"Agents:\\n{listing}\\n\"\n            f\"Reply with exactly one of: {', '.join(names)}\\n\"\n            \"Reply with the name only.\"\n        )\n        reply = await self._llm().ainvoke([SystemMessage(system), HumanMessage(task)])\n        answer = (reply.content if isinstance(reply.content, str) else str(reply.content)).strip().lower()\n        # Longest name first so \"billing_support\" is not mistaken for \"billing\".\n        chosen = next((tool for tool in sorted(tools, key=lambda t: -len(t.name)) if tool.name.lower() in answer), None)\n        if chosen is None:\n            msg = f\"{self._label()}: the router answered '{reply.content}', which is not one of: {', '.join(names)}\"\n            raise ValueError(msg)\n        report = await self._call(chosen, task)\n        return report[\"output\"], [self._step(chosen.name, report)]\n\n    async def _run_parallel(self, tools: list, task: str):\n        reports = await asyncio.gather(*(self._call(tool, task) for tool in tools))\n        steps = [self._step(tool.name, report) for tool, report in zip(tools, reports, strict=True)]\n        answers = \"\\n\\n\".join(f\"[{report['coworkai_agent']}]\\n{report['output']}\" for report in reports)\n        system = (self.system_prompt or \"\").strip() or DEFAULT_AGGREGATE_PROMPT\n        reply = await self._llm().ainvoke(\n            [SystemMessage(system), HumanMessage(f\"Request:\\n{task}\\n\\nAnswers:\\n{answers}\")]\n        )\n        return (reply.content if isinstance(reply.content, str) else str(reply.content)), steps\n\n    async def _run_supervisor(self, tools: list, task: str):\n        system = (self.system_prompt or \"\").strip() or DEFAULT_SUPERVISOR_PROMPT\n        max_calls = max(1, int(self.max_iterations or 10))\n        graph = create_agent(model=self._llm(), tools=tools, system_prompt=system)\n        # Each iteration is one model step plus one tool step in the graph.\n        result = await graph.ainvoke({\"messages\": [HumanMessage(task)]}, config={\"recursion_limit\": 2 * max_calls + 1})\n\n        by_name = {tool.name: tool for tool in tools}\n        requested = {}\n        steps = []\n        final = \"\"\n        for message in result[\"messages\"]:\n            if isinstance(message, AIMessage):\n                for call in message.tool_calls:\n                    requested[call[\"id\"]] = call\n                if isinstance(message.content, str) and message.content:\n                    final = message.content\n            elif isinstance(message, ToolMessage):\n                call = requested.get(message.tool_call_id, {})\n                name = message.name or call.get(\"name\") or \"tool\"\n                task_sent = (call.get(\"args\") or {}).get(\"input_value\", \"\")\n                tool = by_name.get(name)\n                report = self._report(tool, task_sent, message) if tool else {\n                    \"coworkai_agent\": name, \"input\": task_sent, \"output\": str(message.content), \"tools_called\": []}\n                steps.append(self._step(name, report))\n        return final, steps\n\n    # -- output -----------------------------------------------------------\n\n    async def orchestrate(self) -> Message:\n        task = self.input_value\n        task = task if isinstance(task, str) else getattr(task, \"text\", str(task))\n        tools = self._agent_tools()\n\n        if (self.solo_agent or \"\").strip():\n            text, steps = await self._run_solo(tools, task)\n        elif self.pattern == SEQUENTIAL:\n            text, steps = await self._run_sequential(tools, task)\n        elif self.pattern == ROUTER:\n            text, steps = await self._run_router(tools, task)\n        elif self.pattern == PARALLEL:\n            text, steps = await self._run_parallel(tools, task)\n        else:\n            text, steps = await self._run_supervisor(tools, task)\n\n        session_id = self.graph.session_id if hasattr(self, \"graph\") else None\n        message = Message(\n            text=text,\n            sender=MESSAGE_SENDER_AI,\n            sender_name=self._label(),\n            session_id=session_id,\n            content_blocks=steps,\n            properties={\"icon\": \"Network\", \"state\": \"complete\"},\n        )\n        self._orchestration_result = message\n        self.status = message\n        return message\n",
+                "value": "import asyncio\nimport time\nimport uuid\n\nfrom agent_configurator.chat_model import ConfiguredChatModel\nfrom agent_configurator.trace import as_report, slugify, unwrap_tool_output\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import AsyncCallbackHandler\nfrom langchain_core.messages import AIMessage, SystemMessage, ToolMessage\nfrom lfx.base.agents.token_callback import TokenUsageCallbackHandler\nfrom lfx.components.models_and_agents.agent_helpers.messages_input_builder import build_initial_messages\nfrom lfx.components.models_and_agents.memory import _safe_graph_user_id, aget_agent_chat_history\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import DropdownInput, HandleInput, IntInput, MessageInput, MultilineInput, Output, StrInput\nfrom lfx.memory import delete_message\nfrom lfx.schema.content_types import ToolContent\nfrom lfx.schema.message import Message\nfrom lfx.utils.constants import MESSAGE_SENDER_AI\n\nSUPERVISOR = \"Supervisor\"\nSEQUENTIAL = \"Sequential\"\nROUTER = \"Router\"\nPARALLEL = \"Parallel + aggregate\"\n\n\nDEFAULT_SUPERVISOR_PROMPT = (\n    \"You coordinate a team of agents. Each agent is available to you as a tool. Decide which agent should \"\n    \"handle each part of the request, give it everything it needs in one message, and call agents again \"\n    \"if their answers are incomplete. When the work is done, give the user the final answer yourself.\"\n)\nDEFAULT_AGGREGATE_PROMPT = (\n    \"Several agents answered the same request independently. Combine their answers into one answer for \"\n    \"the user. Keep what is correct and useful, resolve contradictions, and do not mention the agents.\"\n)\n\n\nclass OrchestratorAgentComponent(Component):\n    display_name = \"Orchestrator Agent\"\n    description = (\n        \"Runs several agents together. Connect the Agent output of each agent, pick a pattern, and \"\n        \"every agent call shows as a step with the agent's name, its input and its output.\"\n    )\n    icon = \"network\"\n    name = \"CoworkAIOrchestrator\"\n\n    inputs = [\n        StrInput(\n            name=\"agent_name\",\n            display_name=\"Orchestrator Name\",\n            info=\"Sent to the usage log for the orchestrator's own LLM calls.\",\n            value=\"Orchestrator\",\n        ),\n        HandleInput(\n            name=\"model\",\n            display_name=\"Configured LLM\",\n            info=\"Connect a Configured LLM block. Sequential does not call it.\",\n            input_types=[\"LanguageModel\"],\n        ),\n        HandleInput(\n            name=\"agents\",\n            display_name=\"Agents\",\n            info=\"Connect the Agent output of one or more Agent blocks. For Sequential, connection order is run order.\",\n            input_types=[\"Tool\"],\n            is_list=True,\n            required=True,\n        ),\n        DropdownInput(\n            name=\"pattern\",\n            display_name=\"Pattern\",\n            info=(\n                \"Supervisor: the orchestrator's LLM decides which agents to call, possibly several times. \"\n                \"Sequential: agents run in order, each receiving the previous answer. \"\n                \"Router: one LLM call picks exactly one agent. \"\n                \"Parallel + aggregate: all agents run at once, then one LLM call merges the answers.\"\n            ),\n            options=[SUPERVISOR, SEQUENTIAL, ROUTER, PARALLEL],\n            value=SUPERVISOR,\n        ),\n        MessageInput(\n            name=\"input_value\",\n            display_name=\"Input\",\n            info=\"The request to handle.\",\n        ),\n        MultilineInput(\n            name=\"system_prompt\",\n            display_name=\"Orchestrator Instructions\",\n            info=\"Optional. Replaces the default instructions for Supervisor and for the Parallel merge step.\",\n            value=\"\",\n        ),\n        IntInput(\n            name=\"max_iterations\",\n            display_name=\"Max Iterations\",\n            info=\"Supervisor only: the most LLM calls the orchestrator may make in one run.\",\n            value=10,\n            advanced=True,\n        ),\n        IntInput(\n            name=\"n_messages\",\n            display_name=\"Number of Chat History Messages\",\n            info=\"Number of earlier messages to include in orchestrator decisions and aggregate answers.\",\n            value=100,\n            advanced=True,\n        ),\n        StrInput(\n            name=\"solo_agent\",\n            display_name=\"Solo Agent\",\n            info=(\n                \"Leave empty. When set to an agent's name, the pattern is skipped and the input goes straight \"\n                \"to that one agent. The evaluator sets this per run to score a single agent inside the flow.\"\n            ),\n            value=\"\",\n            advanced=True,\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"Response\", name=\"response\", method=\"orchestrate\"),\n    ]\n\n    # -- helpers ----------------------------------------------------------\n\n    def _label(self) -> str:\n        return (self.agent_name or \"\").strip() or \"Orchestrator\"\n\n    def _llm(self) -> ConfiguredChatModel:\n        model = self.model\n        if not isinstance(model, ConfiguredChatModel):\n            msg = f\"{self._label()}: connect a Configured LLM block. The {self.pattern} pattern needs it.\"\n            raise ValueError(msg)  # noqa: TRY004\n        return model.with_agent_id(self._label())\n\n    def _agent_tools(self) -> list:\n        connected = self.agents\n        if connected is None:\n            connected = []\n        if not isinstance(connected, list):\n            connected = [connected]\n        tools = []\n        for item in connected:\n            tools.extend(item if isinstance(item, list) else [item])\n        tools = [tool for tool in tools if tool is not None]\n        if not tools:\n            msg = f\"{self._label()}: connect at least one agent to the Agents port.\"\n            raise ValueError(msg)\n        # Langflow renames clashing tools by appending the block id, so compare the names people gave.\n        names = [self._display(tool).lower() for tool in tools]\n        duplicates = sorted({name for name in names if names.count(name) > 1})\n        if duplicates:\n            msg = f\"{self._label()}: agent names must be unique. Repeated: {', '.join(duplicates)}\"\n            raise ValueError(msg)\n        return tools\n\n    @staticmethod\n    def _display(tool) -> str:\n        return (tool.metadata or {}).get(\"coworkai_agent\") or tool.name\n\n    @staticmethod\n    def _report(tool, task: str, raw) -> dict:\n        \"\"\"Normalise whatever a connected tool returned into an agent report.\"\"\"\n        value = unwrap_tool_output(raw)\n        report = as_report(value)\n        if report:\n            return report\n        label = (tool.metadata or {}).get(\"coworkai_agent\") or tool.name\n        return {\"coworkai_agent\": label, \"input\": task, \"output\": value if isinstance(value, str) else str(value),\n                \"tools_called\": []}\n\n    async def _call(self, tool, task: str, usage: TokenUsageCallbackHandler) -> dict:\n        result = await tool.ainvoke(\n            {\"type\": \"tool_call\", \"name\": tool.name, \"args\": {\"input_value\": task}, \"id\": f\"call_{uuid.uuid4().hex[:12]}\"},\n            config={\"callbacks\": [usage]},\n        )\n        if isinstance(result, ToolMessage) and result.status == \"error\":\n            msg = f\"Agent '{self._display(tool)}' failed: {result.content}\"\n            raise RuntimeError(msg)\n        return self._report(tool, task, result)\n\n    @staticmethod\n    def _step(tool_name: str, report: dict) -> ToolContent:\n        return ToolContent(\n            name=tool_name,\n            tool_input={\"input_value\": report.get(\"input\", \"\")},\n            output=report,\n            header={\"title\": f\"Agent **{report.get('coworkai_agent', tool_name)}**\", \"icon\": \"Bot\"},\n        )\n\n    async def _history(self) -> list:\n        graph = self.graph\n        current = self.input_value\n        current_id = getattr(current, \"id\", None)\n        history = await aget_agent_chat_history(\n            session_id=graph.session_id,\n            flow_id=getattr(graph, \"flow_id\", None),\n            n_messages=self.n_messages,\n            user_id=_safe_graph_user_id(self),\n        )\n        return [item for item in history if getattr(item, \"id\", None) != current_id]\n\n    def _initial_messages(self, history: list, current=None) -> list:\n        return build_initial_messages(\n            input_value=self.input_value if current is None else current,\n            chat_history=history,\n        )\n\n    def _live_message(self, text: str = \"\") -> Message:\n        session_id = self.graph.session_id if hasattr(self, \"graph\") else None\n        return Message(\n            text=text,\n            sender=MESSAGE_SENDER_AI,\n            sender_name=self._label(),\n            session_id=session_id,\n            content_blocks=[],\n            properties={\"icon\": \"Network\", \"state\": \"partial\"},\n        )\n\n    async def _publish(self, message: Message) -> Message:\n        return await self.send_message(message, skip_db_update=True)\n\n    async def _run_agent_step(self, tool, task: str, message: Message, usage, *, lock=None):\n        async def add_pending():\n            step = ToolContent(\n                name=tool.name,\n                tool_input={\"input_value\": task},\n                header={\"title\": f\"Calling **{self._display(tool)}**\", \"icon\": \"Bot\"},\n            )\n            message.content_blocks.append(step)\n            await self._publish(message)\n            return step\n\n        if lock:\n            async with lock:\n                step = await add_pending()\n        else:\n            step = await add_pending()\n\n        started = time.perf_counter()\n        report = await self._call(tool, task, usage)\n\n        async def finish():\n            step.output = report\n            step.duration = int((time.perf_counter() - started) * 1000)\n            step.header = {\"title\": f\"Agent **{report.get('coworkai_agent', tool.name)}**\", \"icon\": \"Bot\"}\n            await self._publish(message)\n\n        if lock:\n            async with lock:\n                await finish()\n        else:\n            await finish()\n        return report, step\n\n    # -- patterns ---------------------------------------------------------\n\n    async def _run_solo(self, tools: list, task: str, message: Message, usage):\n        wanted = (self.solo_agent or \"\").strip()\n        by_name = {}\n        for tool in tools:\n            by_name[tool.name.lower()] = tool\n            by_name[self._display(tool).lower()] = tool\n            by_name[slugify(self._display(tool)).lower()] = tool\n        tool = by_name.get(wanted.lower()) or by_name.get(slugify(wanted).lower())\n        if tool is None:\n            available = \", \".join(self._display(item) for item in tools)\n            msg = f\"{self._label()}: solo agent '{wanted}' is not connected. Connected agents: {available}\"\n            raise ValueError(msg)\n        # \"solo\" lets the evaluator confirm the switch really took effect. If the tweak that sets\n        # solo_agent stops matching this block, the flow would otherwise run its normal pattern\n        # and be scored under one agent's name.\n        report, step = await self._run_agent_step(tool, task, message, usage)\n        report[\"solo\"] = True\n        return report[\"output\"], [step]\n\n    async def _run_sequential(self, tools: list, task: str, message: Message, usage):\n        steps = []\n        current = task\n        for tool in tools:\n            report, step = await self._run_agent_step(tool, current, message, usage)\n            steps.append(step)\n            current = report[\"output\"]\n        return current, steps\n\n    async def _run_router(self, tools: list, task: str, history: list, message: Message, usage):\n        names = [tool.name for tool in tools]\n        listing = \"\\n\".join(f\"- {tool.name}: {tool.description}\" for tool in tools)\n        system = (\n            \"You route a request to the one agent best suited to handle it.\\n\"\n            f\"Agents:\\n{listing}\\n\"\n            f\"Reply with exactly one of: {', '.join(names)}\\n\"\n            \"Reply with the name only.\"\n        )\n        reply = await self._llm().ainvoke(\n            [SystemMessage(system), *self._initial_messages(history)], config={\"callbacks\": [usage]}\n        )\n        answer = (reply.content if isinstance(reply.content, str) else str(reply.content)).strip().lower()\n        # Longest name first so \"billing_support\" is not mistaken for \"billing\".\n        chosen = next((tool for tool in sorted(tools, key=lambda t: -len(t.name)) if tool.name.lower() in answer), None)\n        if chosen is None:\n            msg = f\"{self._label()}: the router answered '{reply.content}', which is not one of: {', '.join(names)}\"\n            raise ValueError(msg)\n        report, step = await self._run_agent_step(chosen, task, message, usage)\n        return report[\"output\"], [step]\n\n    async def _run_parallel(self, tools: list, task: str, history: list, message: Message, usage):\n        publish_lock = asyncio.Lock()\n        runs = [\n            asyncio.create_task(self._run_agent_step(tool, task, message, usage, lock=publish_lock)) for tool in tools\n        ]\n        try:\n            results = await asyncio.gather(*runs)\n        except BaseException:\n            # Left running, the other agents would keep calling the model and update a removed message.\n            for run in runs:\n                run.cancel()\n            await asyncio.gather(*runs, return_exceptions=True)\n            raise\n        reports, steps = zip(*results, strict=True)\n        answers = \"\\n\\n\".join(f\"[{report['coworkai_agent']}]\\n{report['output']}\" for report in reports)\n        system = (self.system_prompt or \"\").strip() or DEFAULT_AGGREGATE_PROMPT\n        merge_request = f\"Request:\\n{task}\\n\\nAnswers:\\n{answers}\"\n        reply = await self._llm().ainvoke(\n            [SystemMessage(system), *self._initial_messages(history, current=merge_request)],\n            config={\"callbacks\": [usage]},\n        )\n        return (reply.content if isinstance(reply.content, str) else str(reply.content)), steps\n\n    async def _run_supervisor(self, tools: list, task: str, history: list, message: Message, usage):\n        system = (self.system_prompt or \"\").strip() or DEFAULT_SUPERVISOR_PROMPT\n        max_calls = max(1, int(self.max_iterations or 10))\n\n        class LiveAgentSteps(AsyncCallbackHandler):\n            def __init__(callback_self):\n                callback_self.by_name = {tool.name: tool for tool in tools}\n                callback_self.pending = {}\n\n            async def on_tool_start(callback_self, serialized, input_str, *, run_id, inputs=None, **kwargs):\n                name = (serialized or {}).get(\"name\") or kwargs.get(\"name\") or \"agent\"\n                tool = callback_self.by_name.get(name)\n                if tool is None:\n                    return\n                label = self._display(tool)\n                raw_input = inputs if isinstance(inputs, dict) else (\n                    input_str if isinstance(input_str, dict) else {\"input_value\": str(input_str)}\n                )\n                step = ToolContent(\n                    name=name,\n                    tool_input=raw_input,\n                    header={\"title\": f\"Calling **{label}**\", \"icon\": \"Bot\"},\n                )\n                message.content_blocks.append(step)\n                callback_self.pending[str(run_id)] = (step, time.perf_counter(), tool, raw_input)\n                await self._publish(message)\n\n            async def on_tool_end(callback_self, output, *, run_id, **kwargs):\n                pending = callback_self.pending.pop(str(run_id), None)\n                if pending is None:\n                    return\n                step, started, tool, raw_input = pending\n                task_sent = raw_input.get(\"input_value\", \"\")\n                report = self._report(tool, task_sent, output) if tool else {\n                    \"coworkai_agent\": step.name or \"agent\", \"input\": task_sent,\n                    \"output\": str(getattr(output, \"content\", output)), \"tools_called\": []}\n                step.output = report\n                step.duration = int((time.perf_counter() - started) * 1000)\n                step.header = {\"title\": f\"Agent **{report.get('coworkai_agent', step.name)}**\", \"icon\": \"Bot\"}\n                await self._publish(message)\n\n        live = LiveAgentSteps()\n        graph = create_agent(model=self._llm(), tools=tools, system_prompt=system)\n        # Each iteration is one model step plus one tool step in the graph.\n        result = await graph.ainvoke(\n            {\"messages\": self._initial_messages(history)},\n            config={\"recursion_limit\": 2 * max_calls + 1, \"callbacks\": [usage, live]},\n        )\n\n        by_name = {tool.name: tool for tool in tools}\n        requested = {}\n        steps = message.content_blocks\n        final = \"\"\n        for result_message in result[\"messages\"]:\n            if isinstance(result_message, AIMessage):\n                for call in result_message.tool_calls:\n                    requested[call[\"id\"]] = call\n                if isinstance(result_message.content, str) and result_message.content:\n                    final = result_message.content\n            elif isinstance(result_message, ToolMessage):\n                call = requested.get(result_message.tool_call_id, {})\n                name = result_message.name or call.get(\"name\") or \"tool\"\n                if name not in by_name:\n                    continue\n                task_sent = (call.get(\"args\") or {}).get(\"input_value\", \"\")\n                tool = by_name.get(name)\n                report = self._report(tool, task_sent, result_message) if tool else {\n                    \"coworkai_agent\": name, \"input\": task_sent,\n                    \"output\": str(result_message.content), \"tools_called\": []}\n                # Live callback already published each completed agent call. Keep this\n                # result pass only as a fallback for callback implementations that omit it.\n                existing = next((step for step in steps if step.name == name and step.output is None), None)\n                if existing is not None:\n                    existing.output = report\n                    existing.header = {\"title\": f\"Agent **{report.get('coworkai_agent', name)}**\", \"icon\": \"Bot\"}\n                elif not any(step.name == name and step.output is not None for step in steps):\n                    steps.append(self._step(name, report))\n        return final, steps\n\n    # -- output -----------------------------------------------------------\n\n    async def orchestrate(self) -> Message:\n        task = self.input_value\n        task = task if isinstance(task, str) else getattr(task, \"text\", str(task))\n        tools = self._agent_tools()\n        history = await self._history()\n        live_message = self._live_message()\n        # Match AgentComponent: the first publication creates the one persistent chat row;\n        # later updates reuse its ID and never add duplicate rows.\n        live_message = await self.send_message(live_message)\n        usage = TokenUsageCallbackHandler()\n\n        try:\n            if (self.solo_agent or \"\").strip():\n                text, steps = await self._run_solo(tools, task, live_message, usage)\n            elif self.pattern == SEQUENTIAL:\n                text, steps = await self._run_sequential(tools, task, live_message, usage)\n            elif self.pattern == ROUTER:\n                text, steps = await self._run_router(tools, task, history, live_message, usage)\n            elif self.pattern == PARALLEL:\n                text, steps = await self._run_parallel(tools, task, history, live_message, usage)\n            else:\n                text, steps = await self._run_supervisor(tools, task, history, live_message, usage)\n        except Exception:\n            try:\n                message_id = live_message.get_id()\n                if message_id:\n                    await delete_message(id_=message_id)\n                await self._send_message_event(live_message, category=\"remove_message\")\n            except Exception:\n                # Preserve the run error; cleanup is best-effort like AgentComponent's partial bubble cleanup.\n                pass\n            raise\n\n        session_id = self.graph.session_id if hasattr(self, \"graph\") else None\n        message = live_message\n        message.text = text\n        message.sender = MESSAGE_SENDER_AI\n        message.sender_name = self._label()\n        message.session_id = session_id\n        message.content_blocks = steps\n        message.properties.state = \"complete\"\n        message.properties.icon = \"Network\"\n        message.properties.usage = usage.get_usage()\n        if message.get_id():\n            message = await self._update_stored_message(message)\n            await self._send_message_event(message)\n        self._orchestration_result = message\n        self.status = message\n        return message\n",
                 "fileTypes": [],
                 "file_path": "",
                 "password": false,
@@ -580,8 +580,8 @@
                 "title_case": false
               },
               "input_value": {
-                "tool_mode": false,
                 "trace_as_input": true,
+                "tool_mode": false,
                 "trace_as_metadata": true,
                 "load_from_db": false,
                 "list": false,
@@ -603,7 +603,7 @@
                 "title_case": false,
                 "track_in_telemetry": false,
                 "type": "str",
-                "_input_type": "MessageTextInput"
+                "_input_type": "MessageInput"
               },
               "max_iterations": {
                 "tool_mode": false,
@@ -621,6 +621,27 @@
                 "api_editable": false,
                 "dynamic": false,
                 "info": "Supervisor only: the most LLM calls the orchestrator may make in one run.",
+                "title_case": false,
+                "track_in_telemetry": true,
+                "type": "int",
+                "_input_type": "IntInput"
+              },
+              "n_messages": {
+                "tool_mode": false,
+                "trace_as_metadata": true,
+                "list": false,
+                "list_add_label": "Add More",
+                "override_skip": false,
+                "required": false,
+                "placeholder": "",
+                "show": true,
+                "name": "n_messages",
+                "value": 100,
+                "display_name": "Number of Chat History Messages",
+                "advanced": true,
+                "api_editable": false,
+                "dynamic": false,
+                "info": "Number of earlier messages to include in orchestrator decisions and aggregate answers.",
                 "title_case": false,
                 "track_in_telemetry": true,
                 "type": "int",
@@ -749,6 +770,7 @@
               "input_value",
               "system_prompt",
               "max_iterations",
+              "n_messages",
               "solo_agent"
             ],
             "beta": false,
@@ -757,7 +779,7 @@
             "metadata": {
               "component_class_name": "OrchestratorAgentComponent",
               "module": "_lfx_ext.extra.coworkai.orchestrator",
-              "code_hash": "197f22481b20",
+              "code_hash": "fafe88a07c8b",
               "dependencies": {
                 "total_dependencies": 4,
                 "dependencies": [
@@ -793,7 +815,7 @@
         }
       },
       {
-        "id": "ChatOutput-KT02l",
+        "id": "ChatOutput-6gZ2z",
         "type": "genericNode",
         "position": {
           "x": 1440,
@@ -801,7 +823,7 @@
         },
         "selected": false,
         "data": {
-          "id": "ChatOutput-KT02l",
+          "id": "ChatOutput-6gZ2z",
           "type": "ChatOutput",
           "node": {
             "base_classes": [
@@ -1101,15 +1123,15 @@
         }
       },
       {
-        "id": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
+        "id": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
         "type": "genericNode",
         "position": {
           "x": 480,
-          "y": -350.0
+          "y": -700.0
         },
         "selected": false,
         "data": {
-          "id": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
+          "id": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
           "type": "ext:coworkai:CoworkAIAgentComponent@extra",
           "node": {
             "template": {
@@ -1705,7 +1727,7 @@
         }
       },
       {
-        "id": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
+        "id": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
         "type": "genericNode",
         "position": {
           "x": 480,
@@ -1713,7 +1735,7 @@
         },
         "selected": false,
         "data": {
-          "id": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
+          "id": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
           "type": "ext:coworkai:CoworkAIAgentComponent@extra",
           "node": {
             "template": {
@@ -2309,15 +2331,15 @@
         }
       },
       {
-        "id": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
+        "id": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
         "type": "genericNode",
         "position": {
           "x": 480,
-          "y": 350.0
+          "y": 700.0
         },
         "selected": false,
         "data": {
-          "id": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
+          "id": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
           "type": "ext:coworkai:CoworkAIAgentComponent@extra",
           "node": {
             "template": {
@@ -2920,7 +2942,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:ConfiguredLLMComponent@extra",
-            "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+            "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
             "name": "model_output",
             "output_types": [
               "LanguageModel"
@@ -2928,19 +2950,19 @@
           },
           "targetHandle": {
             "fieldName": "model",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "inputTypes": [
               "LanguageModel"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-4uyQA{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-OoYqV{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
-        "target": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
+        "target": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -2948,7 +2970,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:ConfiguredLLMComponent@extra",
-            "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+            "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
             "name": "model_output",
             "output_types": [
               "LanguageModel"
@@ -2956,19 +2978,19 @@
           },
           "targetHandle": {
             "fieldName": "model",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
             "inputTypes": [
               "LanguageModel"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-4uyQA{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-nosxD{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-nosxD\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-OoYqV{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
-        "target": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-nosxD\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
+        "target": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -2976,7 +2998,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:CoworkAIAgentComponent@extra",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
             "name": "agent",
             "output_types": [
               "Tool",
@@ -2985,19 +3007,19 @@
           },
           "targetHandle": {
             "fieldName": "agents",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "inputTypes": [
               "Tool"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-nosxD{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-nosxD\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:CoworkAIAgentComponent@extra-nosxD",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-nosxD\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
-        "target": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-W5Fuf\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
+        "target": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -3005,7 +3027,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:ConfiguredLLMComponent@extra",
-            "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+            "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
             "name": "model_output",
             "output_types": [
               "LanguageModel"
@@ -3013,19 +3035,19 @@
           },
           "targetHandle": {
             "fieldName": "model",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
             "inputTypes": [
               "LanguageModel"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-4uyQA{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-OoYqV{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-gtSzv{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-gtSzv\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
-        "target": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
+        "target": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-gtSzv\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -3033,7 +3055,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:CoworkAIAgentComponent@extra",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
             "name": "agent",
             "output_types": [
               "Tool",
@@ -3042,19 +3064,19 @@
           },
           "targetHandle": {
             "fieldName": "agents",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "inputTypes": [
               "Tool"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-gtSzv{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-gtSzv\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-mPl1Y\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
-        "target": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:CoworkAIAgentComponent@extra-gtSzv",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-gtSzv\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
+        "target": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -3062,7 +3084,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:ConfiguredLLMComponent@extra",
-            "id": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
+            "id": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
             "name": "model_output",
             "output_types": [
               "LanguageModel"
@@ -3070,19 +3092,19 @@
           },
           "targetHandle": {
             "fieldName": "model",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
             "inputTypes": [
               "LanguageModel"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-4uyQA{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:ConfiguredLLMComponent@extra-OoYqV{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}-ext:coworkai:CoworkAIAgentComponent@extra-fvfVW{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-fvfVW\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:ConfiguredLLMComponent@extra-4uyQA",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-4uyQA\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
-        "target": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:ConfiguredLLMComponent@extra-OoYqV",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:ConfiguredLLMComponent@extra-OoYqV\u0153,\u0153name\u0153:\u0153model_output\u0153,\u0153output_types\u0153:[\u0153LanguageModel\u0153]}",
+        "target": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153model\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-fvfVW\u0153,\u0153inputTypes\u0153:[\u0153LanguageModel\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -3090,7 +3112,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:CoworkAIAgentComponent@extra",
-            "id": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
+            "id": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
             "name": "agent",
             "output_types": [
               "Tool",
@@ -3099,19 +3121,19 @@
           },
           "targetHandle": {
             "fieldName": "agents",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "inputTypes": [
               "Tool"
             ],
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:CoworkAIAgentComponent@extra-fvfVW{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-fvfVW\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-j7Bk0\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
-        "target": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:CoworkAIAgentComponent@extra-fvfVW",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:CoworkAIAgentComponent@extra-fvfVW\u0153,\u0153name\u0153:\u0153agent\u0153,\u0153output_types\u0153:[\u0153Tool\u0153,\u0153StructuredTool\u0153]}",
+        "target": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153agents\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Tool\u0153],\u0153type\u0153:\u0153other\u0153}"
       },
       {
         "animated": false,
@@ -3119,7 +3141,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ChatInput",
-            "id": "ChatInput-0ydYA",
+            "id": "ChatInput-bM885",
             "name": "message",
             "output_types": [
               "Message"
@@ -3127,19 +3149,19 @@
           },
           "targetHandle": {
             "fieldName": "input_value",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "inputTypes": [
               "Message"
             ],
             "type": "str"
           }
         },
-        "id": "reactflow__edge-ChatInput-0ydYA{\u0153dataType\u0153:\u0153ChatInput\u0153,\u0153id\u0153:\u0153ChatInput-0ydYA\u0153,\u0153name\u0153:\u0153message\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Message\u0153],\u0153type\u0153:\u0153str\u0153}",
+        "id": "reactflow__edge-ChatInput-bM885{\u0153dataType\u0153:\u0153ChatInput\u0153,\u0153id\u0153:\u0153ChatInput-bM885\u0153,\u0153name\u0153:\u0153message\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Message\u0153],\u0153type\u0153:\u0153str\u0153}",
         "selected": false,
-        "source": "ChatInput-0ydYA",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ChatInput\u0153,\u0153id\u0153:\u0153ChatInput-0ydYA\u0153,\u0153name\u0153:\u0153message\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}",
-        "target": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153inputTypes\u0153:[\u0153Message\u0153],\u0153type\u0153:\u0153str\u0153}"
+        "source": "ChatInput-bM885",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ChatInput\u0153,\u0153id\u0153:\u0153ChatInput-bM885\u0153,\u0153name\u0153:\u0153message\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}",
+        "target": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153inputTypes\u0153:[\u0153Message\u0153],\u0153type\u0153:\u0153str\u0153}"
       },
       {
         "animated": false,
@@ -3147,7 +3169,7 @@
         "data": {
           "sourceHandle": {
             "dataType": "ext:coworkai:OrchestratorAgentComponent@extra",
-            "id": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
+            "id": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
             "name": "response",
             "output_types": [
               "Message"
@@ -3155,7 +3177,7 @@
           },
           "targetHandle": {
             "fieldName": "input_value",
-            "id": "ChatOutput-KT02l",
+            "id": "ChatOutput-6gZ2z",
             "inputTypes": [
               "Data",
               "JSON",
@@ -3166,12 +3188,12 @@
             "type": "other"
           }
         },
-        "id": "reactflow__edge-ext:coworkai:OrchestratorAgentComponent@extra-DAaKl{\u0153dataType\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153name\u0153:\u0153response\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}-ChatOutput-KT02l{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ChatOutput-KT02l\u0153,\u0153inputTypes\u0153:[\u0153Data\u0153,\u0153JSON\u0153,\u0153DataFrame\u0153,\u0153Table\u0153,\u0153Message\u0153],\u0153type\u0153:\u0153other\u0153}",
+        "id": "reactflow__edge-ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ{\u0153dataType\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153name\u0153:\u0153response\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}-ChatOutput-6gZ2z{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ChatOutput-6gZ2z\u0153,\u0153inputTypes\u0153:[\u0153Data\u0153,\u0153JSON\u0153,\u0153DataFrame\u0153,\u0153Table\u0153,\u0153Message\u0153],\u0153type\u0153:\u0153other\u0153}",
         "selected": false,
-        "source": "ext:coworkai:OrchestratorAgentComponent@extra-DAaKl",
-        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-DAaKl\u0153,\u0153name\u0153:\u0153response\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}",
-        "target": "ChatOutput-KT02l",
-        "targetHandle": "{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ChatOutput-KT02l\u0153,\u0153inputTypes\u0153:[\u0153Data\u0153,\u0153JSON\u0153,\u0153DataFrame\u0153,\u0153Table\u0153,\u0153Message\u0153],\u0153type\u0153:\u0153other\u0153}"
+        "source": "ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ",
+        "sourceHandle": "{\u0153dataType\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra\u0153,\u0153id\u0153:\u0153ext:coworkai:OrchestratorAgentComponent@extra-kgQyQ\u0153,\u0153name\u0153:\u0153response\u0153,\u0153output_types\u0153:[\u0153Message\u0153]}",
+        "target": "ChatOutput-6gZ2z",
+        "targetHandle": "{\u0153fieldName\u0153:\u0153input_value\u0153,\u0153id\u0153:\u0153ChatOutput-6gZ2z\u0153,\u0153inputTypes\u0153:[\u0153Data\u0153,\u0153JSON\u0153,\u0153DataFrame\u0153,\u0153Table\u0153,\u0153Message\u0153],\u0153type\u0153:\u0153other\u0153}"
       }
     ],
     "viewport": {

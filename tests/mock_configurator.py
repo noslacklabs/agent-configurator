@@ -123,6 +123,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Mock LLM Configurator")
     app.state.requests = []          # (method, path) of every request, for the allow-list test
     app.state.chat_calls = []        # {"config", "agent_id", "body"} of every chat call
+    app.state.embedding_calls = []   # {"config", "inputs"} of every embedding request
     windows: dict[str, list[float]] = defaultdict(list)
 
     @app.middleware("http")
@@ -164,7 +165,8 @@ def create_app() -> FastAPI:
     async def chat(full_name: str, request: Request, x_agent_id: str | None = Header(None)):
         body = await request.json()
         config = preflight(full_name, "chat")
-        app.state.chat_calls.append({"config": full_name, "agent_id": x_agent_id, "body": body})
+        call_record = {"config": full_name, "agent_id": x_agent_id, "body": body}
+        app.state.chat_calls.append(call_record)
         if "model" in body:
             # The real handler calls acompletion(model=..., **body): duplicate keyword argument.
             raise HTTPException(status_code=500, detail="Internal Server Error")
@@ -181,6 +183,7 @@ def create_app() -> FastAPI:
             return JSONResponse(content={"blocked": True, "reason": f"Input contains '{blocked_word}'"})
 
         message = scripted_reply(body)
+        call_record["reply"] = message
         prompt_tokens = sum(len(_text(m.get("content")).split()) for m in messages)
         completion_tokens = len(_text(message.get("content")).split()) or 5
         return {
@@ -207,6 +210,7 @@ def create_app() -> FastAPI:
         preflight(full_name, "embedding")
         inputs = body.get("input")
         inputs = [inputs] if isinstance(inputs, str) else list(inputs or [])
+        app.state.embedding_calls.append({"config": full_name, "inputs": inputs})
         data = []
         for index, text in enumerate(inputs):
             # Deterministic bag-of-letters vector: similar texts get similar vectors.

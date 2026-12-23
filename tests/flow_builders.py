@@ -27,6 +27,7 @@ def blocks():
     return {
         "llm": load_block("configured_llm", "ConfiguredLLMComponent"),
         "embeddings": load_block("configured_embeddings", "ConfiguredEmbeddingsComponent"),
+        "knowledge": load_block("knowledge_search", "KnowledgeSearchComponent"),
         "agent": load_block("agent", "CoworkAIAgentComponent"),
         "orchestrator": load_block("orchestrator", "OrchestratorAgentComponent"),
     }
@@ -45,6 +46,25 @@ def single_agent_flow(config_name: str = "", user_input: str = "", **agent_field
     chat_output = ChatOutput(_id="ChatOutput-cwk01")
     chat_output.set(input_value=agent.message_response)
     return Graph(chat_input, chat_output), {"agent": agent, "llm": llm, "chat_output": chat_output}
+
+
+def knowledge_agent_flow(config_name: str, user_input: str, documents: str):
+    """Agent with a Knowledge Search tool backed by the mock embedding config."""
+    kinds = blocks()
+    chat_input = ChatInput(_id="ChatInput-know1")
+    chat_input.set(input_value=user_input)
+    llm = kinds["llm"](_id="ConfiguredLLM-know1")
+    llm.set(llm_name=config_name)
+    embeddings = kinds["embeddings"](_id="ConfiguredEmbeddings-know1")
+    embeddings.set(llm_name=config_name)
+    knowledge = kinds["knowledge"](_id="KnowledgeSearch-know1")
+    knowledge.set(documents=documents, embedding_model=embeddings.build_embeddings, tool_name="knowledge_search")
+    agent = kinds["agent"](_id="CoworkAIAgent-know1")
+    agent.set(agent_name="Support", agent_role="Answer from the support documents.", model=llm.build_model,
+              input_value=chat_input.message_response, tools=[knowledge.build_tool])
+    chat_output = ChatOutput(_id="ChatOutput-know1")
+    chat_output.set(input_value=agent.message_response)
+    return Graph(chat_input, chat_output), {"agent": agent, "knowledge": knowledge, "embeddings": embeddings}
 
 
 def orchestrated_flow(

@@ -52,9 +52,10 @@ It lives in the coworkAI repo, which this project treats as read-only. From `cow
 | **Configured LLM** | Dropdown of active configs from the LLM Configurator (use the refresh button). Outputs a language model. Optional temperature and max tokens; max tokens is lowered to the config's cap. |
 | **Configured Embeddings** | Same, for configs that include an embedding model. |
 | **Agent** | Langflow's Agent (tools, MCP, memory, max iterations, output format) running on a Configured LLM. Has a name and a role. Its **Agent** output connects to an Orchestrator. |
-| **Orchestrator Agent** | Runs several agents together. Patterns: Supervisor, Sequential, Router, Parallel + aggregate. Each agent call shows as a step with the agent's name, input and output. |
+| **Knowledge Search** | Searches documents you paste in or connect, using a Configured Embeddings block. Connect **Tool** to an Agent so it can search, or use **Retrieved Passages** with a Search Query in a fixed chain. |
+| **Orchestrator Agent** | Runs several agents together. Patterns: Supervisor, Sequential, Router, Parallel + aggregate. Each agent call shows as a step, while it runs, with the agent's name, input and output. Supervisor, Router and Parallel + aggregate also see earlier messages of the session (**Number of Chat History Messages**, under the advanced fields). |
 
-Starter flows are in `templates/`. Import one from Langflow's flow list, pick an LLM Config on the Configured LLM block, and open the Playground.
+Starter flows are in `templates/`. Import one from Langflow's flow list, pick an LLM Config on the Configured LLM block, and open the Playground. `rag-support-agent.json` also needs a config on its Configured Embeddings block.
 
 Things to know:
 
@@ -62,22 +63,23 @@ Things to know:
 - **Requests per minute.** The limit is per config and counted per call. One supervisor turn with three agents makes eight or more calls. A block retries a `429` a few times, then reports it. Give configs used for agents a higher `rpm`.
 - **PII masking.** With `pii_masking` on, the configurator replaces e-mail addresses and phone numbers in user messages before the model sees them. Use a config without it for agents whose tools need those values.
 - **Guardrail blocks** show as an error on the block ("Blocked by guardrail: ..."), not as an empty answer.
+- **Knowledge Search keeps its index in memory.** Documents are embedded on first use and again after Langflow restarts or the documents change. It suits small document sets. If you change the embedding model behind a config, restart Langflow, because the old index is kept until then.
 - **After changing a block's code**, restart Langflow and run `scripts/build_templates.py`. Flows saved earlier keep the code they were saved with.
 - **Field names in blocks must not contain `config` or `kwargs`.** Langflow drops such text values when it loads a flow. A test guards this.
 
 ## Evaluating an agent
 
-Open http://127.0.0.1:8003 and click **Evaluate this agent** on a flow. The hand-off service registers the flow in the Agent Evaluator (connection type `langflow`), runs the evaluator's connection test, and links to the evaluator. There, pick the agent by name in step 1 of the wizard.
+Open http://127.0.0.1:8003 and click **Evaluate this agent** on a flow. The hand-off service registers the flow in the Agent Evaluator (connection type `langflow`), runs the evaluator's connection test, and links to the evaluator. There, pick the agent by name in the wizard's Agent step.
 
 For a flow with an Orchestrator, each connected agent is also registered on its own (`<flow> / <agent>`). Those registrations run the real flow with the Orchestrator's hidden **Solo Agent** field set, so the agent uses its real LLM, tools and memory. If the Orchestrator block is later replaced or the agent renamed, the evaluator rejects the run and asks you to register again, so a whole flow is never scored under one agent's name.
 
-What the evaluator receives from a run: the answer, every tool call with its input and output (including tool calls made inside sub-agents, tagged with the agent's name), and token usage where Langflow reports it. Retrieval context is taken from tools named in the registration's `retrieval_tools` or from an output named in `retrieval_output_component`.
+What the evaluator receives from a run: the answer, every tool call with its input and output (including tool calls made inside sub-agents, tagged with the agent's name), and token usage (for an Orchestrator, the total of its own model calls and its agents'). Retrieval context is taken from tools named in the registration's `retrieval_tools` or from an output named in `retrieval_output_component`. The hand-off fills in `retrieval_tools` for flows that use Knowledge Search.
 
 The Langflow API key is in this repo's `.env` and in the evaluator's encrypted secret store. It is not written into flows and the hand-off API never returns it.
 
 ## No keys in Langflow
 
-- None of the four blocks has a key or secret field (a test asserts this).
+- None of the blocks has a key or secret field (a test asserts this).
 - The client in `src/agent_configurator/client.py` can only call `GET /configs` and `POST /llm/{name}/chat|embeddings`. Any other route, including `/catalog/global_models` (which returns provider keys in plain text), is refused before a request is sent.
 - `scripts/set_block_policy.py` hides Langflow's own **Agent**, **Language Model** and **Embedding Model** blocks through Langflow's catalog policy, and Langflow then refuses flows that contain them. `--clear` undoes it, `--show` prints it.
 - Not hidden: blocks that only *have* a model picker (Structured Output, Smart Router, Batch Run and others). They accept a connected Configured LLM, but they also still offer Langflow's provider list.
@@ -85,7 +87,7 @@ The Langflow API key is in this repo's `.env` and in the evaluator's encrypted s
 ## Layout
 
 ```
-components/coworkai/          the four blocks (LANGFLOW_COMPONENTS_PATH points at components/)
+components/coworkai/          the blocks (LANGFLOW_COMPONENTS_PATH points at components/)
 src/agent_configurator/       client, chat model, embeddings, trace helpers
 src/agent_configurator/handoff/   hand-off service (FastAPI)
 frontend/                     hand-off page (React + Vite), built into frontend/dist
